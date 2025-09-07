@@ -19,9 +19,83 @@ export class TransactionValidator {
   validateTransaction(transaction: Transaction): ValidationResult {
     const errors: ValidationError[] = [];
 
-    // STUDENT ASSIGNMENT: Implement the validation logic above
-    // Remove this line and implement the actual validation
-    throw new Error('Transaction validation not implemented - this is your assignment!');
+    // Check for zero or negative amounts in outputs
+    transaction.outputs.forEach((output, index) => {
+      if (output.amount <= 0) {
+        errors.push(
+          createValidationError(
+            VALIDATION_ERRORS.NEGATIVE_AMOUNT,
+            `Output ${index} has invalid amount: ${output.amount}`,
+            { outputIndex: index, amount: output.amount }
+          )
+        );
+      }
+    });
+
+    // Check that all inputs refer to existing UTXOs
+    transaction.inputs.forEach((input: TransactionInput) => {
+      if (this.utxoPool.getUTXO(input.utxoId.txId, input.utxoId.outputIndex) === null) {
+        errors.push(
+          createValidationError(
+            VALIDATION_ERRORS.UTXO_NOT_FOUND,
+            `Input UTXO ${input.utxoId.txId}:${input.utxoId.outputIndex} is not found`,
+            { input }
+          )
+        );
+      }
+    });
+
+    // Check for double spending within the same transaction
+    const usedUTXOs = new Set<string>();
+    transaction.inputs.forEach((input: TransactionInput) => {
+      const utxoKey = `${input.utxoId.txId}:${input.utxoId.outputIndex}`;
+      if (usedUTXOs.has(utxoKey)) {
+        errors.push(
+          createValidationError(
+            VALIDATION_ERRORS.DOUBLE_SPENDING,
+            `UTXO ${utxoKey} is used multiple times in the same transaction`,
+            { utxoId: input.utxoId }
+          )
+        );
+      } else {
+        usedUTXOs.add(utxoKey);
+      }
+    });
+
+    // Validate signatures
+    transaction.inputs.forEach((input: TransactionInput) => {
+      if (
+        !verify(this.createTransactionDataForSigning_(transaction), input.signature, input.owner)
+      ) {
+        errors.push(
+          createValidationError(VALIDATION_ERRORS.INVALID_SIGNATURE, 'Invalid signature', {
+            signature: input.signature,
+            owner: input.owner
+          })
+        );
+      }
+    });
+
+    // Check if total input amount equals total output amount
+    let totalInputAmount = 0;
+    transaction.inputs.forEach((input: TransactionInput) => {
+      const utxo = this.utxoPool.getUTXO(input.utxoId.txId, input.utxoId.outputIndex);
+      if (utxo) {
+        totalInputAmount += utxo.amount;
+      }
+    });
+
+    const totalOutputAmount = transaction.outputs.reduce((sum, output) => sum + output.amount, 0);
+
+    if (totalInputAmount !== totalOutputAmount) {
+      errors.push(
+        createValidationError(
+          VALIDATION_ERRORS.AMOUNT_MISMATCH,
+          `Total input amount (${totalInputAmount}) does not equal total output amount (${totalOutputAmount})`,
+          { totalInputAmount, totalOutputAmount }
+        )
+      );
+    }
 
     return {
       valid: errors.length === 0,
